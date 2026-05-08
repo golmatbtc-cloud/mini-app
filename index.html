@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Crypto Tracker Mini App</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --bg-color: #0a0a0c;
+            --glass-bg: rgba(255, 255, 255, 0.03);
+            --glass-border: rgba(255, 255, 255, 0.08);
+            --text-main: #ffffff;
+            --text-muted: #8e8e93;
+            --accent: #007aff;
+            --buy: #34c759;
+            --sell: #ff3b30;
+            --hold: #ffcc00;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            background-image: radial-gradient(circle at 50% 0%, #1a1a24 0%, var(--bg-color) 70%);
+            color: var(--text-main);
+            padding: 16px;
+            min-height: 100vh;
+        }
+
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 24px;
+        }
+
+        h1 {
+            font-size: 24px;
+            font-weight: 700;
+            background: linear-gradient(90deg, #fff, #8e8e93);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        button.refresh-btn {
+            background: var(--glass-bg);
+            border: 1px solid var(--glass-border);
+            color: var(--text-main);
+            padding: 8px 16px;
+            border-radius: 12px;
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            cursor: pointer;
+            font-weight: 600;
+            transition: 0.2s;
+        }
+
+        button.refresh-btn:active {
+            transform: scale(0.95);
+            background: rgba(255, 255, 255, 0.1);
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 16px;
+        }
+
+        /* Glassmorphism Card */
+        .card {
+            background: var(--glass-bg);
+            border: 1px solid var(--glass-border);
+            border-radius: 20px;
+            padding: 16px;
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .card::before {
+            content: '';
+            position: absolute;
+            top: 0; left: -100%; width: 50%; height: 100%;
+            background: linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,0.03) 50%, rgba(255,255,255,0) 100%);
+            transform: skewX(-25deg);
+            animation: shine 6s infinite;
+        }
+
+        @keyframes shine {
+            0% { left: -100%; }
+            20% { left: 200%; }
+            100% { left: 200%; }
+        }
+
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+        }
+
+        .coin-name {
+            font-size: 18px;
+            font-weight: 700;
+            letter-spacing: 1px;
+        }
+
+        .price {
+            font-size: 16px;
+            font-weight: 600;
+        }
+
+        .stats {
+            display: flex;
+            justify-content: space-between;
+            font-size: 13px;
+            color: var(--text-muted);
+            margin-bottom: 12px;
+        }
+
+        .stats span {
+            color: var(--text-main);
+            font-weight: 600;
+        }
+
+        .verdict {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 8px;
+            font-size: 12px;
+            font-weight: 700;
+            text-transform: uppercase;
+        }.verdict.buy { background: rgba(52, 199, 89, 0.15); color: var(--buy); border: 1px solid rgba(52, 199, 89, 0.3); }
+        .verdict.sell { background: rgba(255, 59, 48, 0.15); color: var(--sell); border: 1px solid rgba(255, 59, 48, 0.3); }
+        .verdict.hold { background: rgba(255, 204, 0, 0.15); color: var(--hold); border: 1px solid rgba(255, 204, 0, 0.3); }
+
+        .chart-container {
+            height: 60px;
+            width: 100%;
+            margin-top: 10px;
+        }
+        
+        #loader {
+            text-align: center;
+            color: var(--text-muted);
+            margin-top: 50px;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>Market Pulse</h1>
+        <button class="refresh-btn" onclick="fetchData()">Обновить</button>
+    </header>
+
+    <div id="loader">Загрузка данных с биржи...</div>
+    <div class="grid" id="crypto-grid" style="display: none;"></div>
+
+    <script>
+        // Инициализация Telegram Web App
+        const tg = window.Telegram.WebApp;
+        tg.expand(); // Открываем на весь экран
+        tg.ready();
+
+        const symbols = ['BTCUSDT', 'BNBUSDT', 'TONUSDT', 'SOLUSDT', 'ETHUSDT', 'ZECUSDT'];
+        const grid = document.getElementById('crypto-grid');
+        const loader = document.getElementById('loader');
+
+        // Функция расчета RSI
+        function calculateRSI(prices, period = 14) {
+            if (prices.length < period + 1) return 50;
+            let gains = 0, losses = 0;
+            for (let i = 1; i <= period; i++) {
+                let diff = prices[i] - prices[i - 1];
+                if (diff >= 0) gains += diff;
+                else losses -= Math.abs(diff);
+            }
+            let avgGain = gains / period;
+            let avgLoss = losses / period;
+            
+            for (let i = period + 1; i < prices.length; i++) {
+                let diff = prices[i] - prices[i - 1];
+                if (diff >= 0) {
+                    avgGain = (avgGain * (period - 1) + diff) / period;
+                    avgLoss = (avgLoss * (period - 1)) / period;
+                } else {
+                    avgGain = (avgGain * (period - 1)) / period;
+                    avgLoss = (avgLoss * (period - 1) + Math.abs(diff)) / period;
+                }
+            }
+            let rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
+            return (100 - (100 / (1 + rs))).toFixed(2);
+        }
+
+        // Основная функция загрузки данных
+        async function fetchData() {
+            grid.innerHTML = '';
+            grid.style.display = 'none';
+            loader.style.display = 'block';
+
+            for (const symbol of symbols) {
+                try {
+                    // Получаем часовые свечи за последние 40 часов
+                    const response = await fetch(https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=1h&limit=40);
+                    const data = await response.json();
+                    
+                    const prices = data.map(candle => parseFloat(candle[4])); // Индекс 4 - цена закрытия
+                    const currentPrice = prices[prices.length - 1];
+                    const rsi = calculateRSI(prices);
+                    
+                    // Волатильность: разница между макс и мин за последние 24 часа в процентах
+                    const last24 = data.slice(-24);
+                    const highs = last24.map(c => parseFloat(c[2]));
+                    const lows = last24.map(c => parseFloat(c[3]));
+                    const maxHigh = Math.max(...highs);
+                    const minLow = Math.min(...lows);
+                    const volatility = (((maxHigh - minLow) / minLow) * 100).toFixed(2);
+
+                    let verdict = 'HOLD';
+                    let verdictClass = 'hold';
+                    let chartColor = '#ffcc00';
+
+                    if (rsi < 30) { verdict = 'BUY'; verdictClass = 'buy'; chartColor = '#34c759'; }
+                    else if (rsi > 70) { verdict = 'SELL'; verdictClass = 'sell'; chartColor = '#ff3b30'; }const coinName = symbol.replace('USDT', '');
+                    
+                    createCard(coinName, currentPrice, rsi, volatility, verdict, verdictClass, prices, chartColor);
+                } catch (error) {
+                    console.error(Ошибка загрузки ${symbol}:, error);
+                }
+            }
+            loader.style.display = 'none';
+            grid.style.display = 'grid';
+            
+            // Если есть Haptic Feedback (вибрация), дергаем его
+            if (tg.HapticFeedback) {
+                tg.HapticFeedback.impactOccurred('light');
+            }
+        }
+
+        // Рендер карточки
+        function createCard(name, price, rsi, vol, verdict, vClass, prices, color) {
+            const cardId = chart-${name};
+            const formatPrice = price > 10 ? price.toFixed(2) : price.toFixed(4);
+            
+            const cardHTML = 
+                <div class="card">
+                    <div class="card-header">
+                        <div class="coin-name">${name}</div>
+                        <div class="price">$${formatPrice}</div>
+                    </div>
+                    <div class="stats">
+                        <div>RSI: <span>${rsi}</span></div>
+                        <div>Волат: <span>${vol}%</span></div>
+                    </div>
+                    <div class="verdict ${vClass}">${verdict}</div>
+                    <div class="chart-container">
+                        <canvas id="${cardId}"></canvas>
+                    </div>
+                </div>
+            ;
+            grid.insertAdjacentHTML('beforeend', cardHTML);
+
+            // Отрисовка графика
+            const ctx = document.getElementById(cardId).getContext('2d');
+            
+            // Создаем градиент для графика
+            let gradient = ctx.createLinearGradient(0, 0, 0, 60);
+            gradient.addColorStop(0, color + '40'); // 40 - прозрачность в hex
+            gradient.addColorStop(1, color + '00');
+
+            new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: prices.map((_, i) => i),
+                    datasets: [{
+                        data: prices,
+                        borderColor: color,
+                        borderWidth: 2,
+                        backgroundColor: gradient,
+                        fill: true,
+                        pointRadius: 0,
+                        tension: 0.4 // Плавные линии
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false }, tooltip: { enabled: false } },
+                    scales: {
+                        x: { display: false },
+                        y: { display: false, min: Math.min(...prices) * 0.999 }
+                    },
+                    layout: { padding: 0 }
+                }
+            });
+        }
+
+        // Запускаем при загрузке
+        fetchData();
+    </script>
+</body>
+</html>
